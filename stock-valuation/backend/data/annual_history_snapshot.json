@@ -1,0 +1,19 @@
+{
+  "2885": {
+    "verified_at": "2026-11-21",
+    "source": "TWSE STOCK_DAY + BWIBBU",
+    "rows": [
+      {"year": 2016, "close": 12.00, "pe": 13.19, "pb": 0.70, "dividend_yield": 3.00},
+      {"year": 2017, "close": 13.80, "pe": 10.45, "pb": 0.78, "dividend_yield": 3.26},
+      {"year": 2018, "close": 15.45, "pe": 8.93, "pb": 0.83, "dividend_yield": 3.62},
+      {"year": 2019, "close": 20.20, "pe": 12.32, "pb": 1.03, "dividend_yield": 4.46},
+      {"year": 2020, "close": 20.55, "pe": 10.93, "pb": 1.01, "dividend_yield": 5.11},
+      {"year": 2021, "close": 25.30, "pe": 9.34, "pb": 1.17, "dividend_yield": 4.74},
+      {"year": 2022, "close": 21.70, "pe": 10.38, "pb": 1.09, "dividend_yield": 8.29},
+      {"year": 2023, "close": 27.60, "pe": 13.80, "pb": 1.26, "dividend_yield": 3.44},
+      {"year": 2024, "close": 34.00, "pe": 14.59, "pb": 1.41, "dividend_yield": 3.82},
+      {"year": 2025, "close": 39.30, "pe": 14.77, "pb": 1.59, "dividend_yield": 4.71},
+      {"year": 2026, "close": 59.30, "pe": 12.70, "pb": 2.01, "dividend_yield": 3.71}
+    ]
+  }
+}

@@ -7,6 +7,8 @@ from datetime import date, datetime, timedelta
 from statistics import mean, median
 from threading import Lock
 from typing import Protocol
+from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -109,13 +111,37 @@ class LiveStockProvider:
         self._peer_cache: dict[str, tuple[float, dict]] = {}
         self._peer_locks = {group: Lock() for group in PEER_GROUPS}
         self._official_cache: dict[tuple[str, str], dict[str, list[dict]]] = {}
+        self._history_diagnostics: dict[str, dict] = {}
         self._lock = Lock()
 
     @staticmethod
     def _json(url: str, timeout: int = 20):
-        request = Request(url, headers={"User-Agent": "TaiwanStockValuation/2.7"})
-        with urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
+        last_error = None
+        for attempt in range(4):
+            request = Request(url, headers={"User-Agent": "TaiwanStockValuation/3.1"})
+            try:
+                with urlopen(request, timeout=timeout) as response:
+                    return json.loads(response.read().decode("utf-8"))
+            except HTTPError as exc:
+                last_error = exc
+                if exc.code != 429 and exc.code < 500:
+                    raise
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                delay = min(float(retry_after), 6.0) if retry_after and retry_after.replace(".", "", 1).isdigit() else min(0.75 * (2 ** attempt), 6.0)
+            except (URLError, TimeoutError) as exc:
+                last_error = exc
+                delay = min(0.75 * (2 ** attempt), 6.0)
+            if attempt < 3:
+                time.sleep(delay)
+        raise last_error
+
+    @staticmethod
+    def _bundled_history(ticker: str) -> list[dict]:
+        try:
+            payload = json.loads(Path(__file__).with_name("annual_history_snapshot.json").read_text(encoding="utf-8"))
+            return payload.get(ticker, {}).get("rows", [])
+        except (OSError, ValueError, TypeError):
+            return []
 
     def _api(self, dataset: str, ticker: str, start_date: str) -> list[dict]:
         # Official exchange data is primary and requires no API key. FinMind is
@@ -236,24 +262,62 @@ class LiveStockProvider:
             listed = False
         price_loader = self._twse_year_price if listed else self._tpex_year_price
         multiple_loader = self._twse_year_multiple if listed else self._tpex_year_multiple
-        annual = {}
-
-        def load_year(year: int):
-            return price_loader(ticker, year), multiple_loader(ticker, year)
+        prices_by_year, multiples_by_year = {}, {}
+        transient_failures = set()
 
         # TWSE/TPEx currently rejects simultaneous requests from some shared
         # Render IPs. Load one year at a time and retry once so one temporary
         # 429/5xx response cannot erase the stock's entire history.
         for year in years:
-            for attempt in range(2):
+            for kind, loader, target in (
+                ("price", price_loader, prices_by_year),
+                ("multiple", multiple_loader, multiples_by_year),
+            ):
                 try:
-                    price, multiple = load_year(year)
-                    if price and multiple:
-                        annual[year] = (price, multiple)
-                        break
+                    value = loader(ticker, year)
+                    if value:
+                        target[year] = value
                 except Exception:
-                    if attempt == 0:
-                        time.sleep(0.25)
+                    transient_failures.add((year, kind))
+            time.sleep(0.12)
+
+        # Yahoo is a free, independent price channel. It can replace missing
+        # year-end STOCK_DAY observations while official P/E/P/B remains the
+        # accounting anchor.
+        missing_price_years = [year for year in years if year not in prices_by_year]
+        if missing_price_years:
+            try:
+                yahoo_rows, _ = self._yahoo_monthly_history(ticker, start_date)
+                yahoo_by_year = {}
+                for row in yahoo_rows:
+                    yahoo_by_year[int(row["date"][:4])] = row
+                for year in missing_price_years:
+                    row = yahoo_by_year.get(year)
+                    if row:
+                        prices_by_year[year] = {"close": row["close"], "Trading_Volume": row.get("Trading_Volume")}
+            except Exception:
+                pass
+
+        # A bundled last-known-good official snapshot survives Render restarts
+        # and prevents a temporary 429 from being mislabelled as missing data.
+        for row in self._bundled_history(ticker):
+            year = int(row["year"])
+            prices_by_year.setdefault(year, {"close": row["close"], "Trading_Volume": None})
+            multiples_by_year.setdefault(year, {
+                "PER": row["pe"], "PBR": row["pb"],
+                "dividend_yield": row.get("dividend_yield"), "official_date": str(year),
+            })
+
+        annual = {
+            year: (prices_by_year[year], multiples_by_year[year])
+            for year in years if year in prices_by_year and year in multiples_by_year
+        }
+        unresolved = [year for year in years if year not in annual]
+        self._history_diagnostics[ticker] = {
+            "transient_failures": sorted({year for year, _ in transient_failures}),
+            "unresolved_years": unresolved,
+            "complete_years": sorted(annual),
+        }
         price_rows, multiple_rows = [], []
         for year in sorted(annual):
             price, multiple = annual[year]
@@ -448,7 +512,11 @@ class LiveStockProvider:
             for year, row in sorted(yearly.items()) if year < current_year
         ][-10:]
         if len(complete) < 5:
-            raise ValueError(f"只有 {len(complete)} 個完整年度有效資料，模型至少需要 5 年")
+            diagnostic = self._history_diagnostics.get(ticker, {})
+            if diagnostic.get("transient_failures"):
+                years = "、".join(map(str, diagnostic["transient_failures"]))
+                raise ValueError(f"免費資料來源暫時限流或逾時（受影響年度：{years}），已停止更新並保留最近成功資料；這不代表公司資料不足")
+            raise ValueError(f"確認只有 {len(complete)} 個完整年度有效資料，模型至少需要 5 年")
         latest = observations[-1]
         yahoo_price = self._yahoo_latest_price(ticker)
         current_price, price_date = yahoo_price if yahoo_price else (latest["close"], latest["date"])
