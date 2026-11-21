@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent
 FRONTEND = ROOT / "frontend"
 PROVIDER = LiveStockProvider(cache_seconds=21600)
 FIXTURE = FixtureProvider()
+RANKING_SNAPSHOT = ROOT / "backend" / "data" / "ranking_snapshot.json"
 
 
 def load_stock(query):
@@ -70,6 +71,8 @@ class Handler(SimpleHTTPRequestHandler):
             return super().do_GET()
         if path == "/api/ranking":
             try:
+                if RANKING_SNAPSHOT.exists():
+                    return self.send_json(json.loads(RANKING_SNAPSHOT.read_text(encoding="utf-8")))
                 return self.send_json(RANKING.get())
             except Exception as exc:
                 return self.send_json({"detail": f"排行榜暫時無法載入：{exc}"}, 503)
