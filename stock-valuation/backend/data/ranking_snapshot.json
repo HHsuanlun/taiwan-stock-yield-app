@@ -1,0 +1,24 @@
+{
+  "basis": "中性合理價相對目前股價",
+  "generated_at": "2026-11-21T13:28:00+00:00",
+  "total": 12,
+  "available": 8,
+  "rows": [
+    {"ticker":"2883","company_name":"凱基金","current_price":29.90,"fair_value":29.55,"upside_pct":-1.2,"classification":"合理","confidence":"低","rank":1},
+    {"ticker":"2882","company_name":"國泰金","current_price":96.90,"fair_value":93.31,"upside_pct":-3.7,"classification":"合理","confidence":"低","rank":2},
+    {"ticker":"2890","company_name":"永豐金","current_price":36.00,"fair_value":33.08,"upside_pct":-8.1,"classification":"略為昂貴","confidence":"低","rank":3},
+    {"ticker":"5880","company_name":"合庫金","current_price":26.40,"fair_value":24.00,"upside_pct":-9.1,"classification":"略為昂貴","confidence":"低","rank":4},
+    {"ticker":"2881","company_name":"富邦金","current_price":136.50,"fair_value":120.91,"upside_pct":-11.4,"classification":"略為昂貴","confidence":"低","rank":5},
+    {"ticker":"2891","company_name":"中信金","current_price":68.00,"fair_value":58.25,"upside_pct":-14.3,"classification":"昂貴","confidence":"低","rank":6},
+    {"ticker":"2892","company_name":"第一金","current_price":37.60,"fair_value":31.24,"upside_pct":-16.9,"classification":"昂貴","confidence":"低","rank":7},
+    {"ticker":"2880","company_name":"華南金","current_price":47.00,"fair_value":31.92,"upside_pct":-32.1,"classification":"昂貴","confidence":"低","rank":8}
+  ],
+  "errors": [
+    {"ticker":"2884","message":"快照建立時資料不足，點選後重新驗證"},
+    {"ticker":"2885","message":"快照建立時資料不足，點選後重新驗證"},
+    {"ticker":"2886","message":"快照建立時資料不足，點選後重新驗證"},
+    {"ticker":"2887","message":"快照建立時資料不足，點選後重新驗證"}
+  ],
+  "shareholder_earnings_reference": null,
+  "market_screen": {"eligible_total":0,"finalist_total":0,"valued_total":0,"qualified_total":0,"as_of":null,"errors":[]}
+}
