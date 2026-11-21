@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -14,6 +15,12 @@ FRONTEND = ROOT / "frontend"
 provider = LiveStockProvider(cache_seconds=21600)
 fixture_provider = FixtureProvider()
 app = FastAPI(title="台股估值實驗室 API", version="1.0.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["https://private-taiwan-stock-valuation.huang820414de.chatgpt.site"],
+    allow_methods=["GET"],
+    allow_headers=["*"],
+)
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
 
 
