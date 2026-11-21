@@ -47,6 +47,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store, max-age=0")
+        if self.headers.get("Origin") == "https://private-taiwan-stock-valuation.huang820414de.chatgpt.site":
+            self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
+            self.send_header("Vary", "Origin")
         super().end_headers()
 
     def send_json(self, payload, status=200):
