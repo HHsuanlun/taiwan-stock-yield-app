@@ -4,19 +4,61 @@ from __future__ import annotations
 
 import json
 import os
+import time
+from datetime import date
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
 from backend.data.providers import FixtureProvider, LiveStockProvider
 from backend.ranking import RankingService
-from backend.valuation.valuation_engine import calculate
+from backend.valuation.valuation_engine import calculate, classify
 
 ROOT = Path(__file__).resolve().parent
 FRONTEND = ROOT / "frontend"
 PROVIDER = LiveStockProvider(cache_seconds=21600)
 FIXTURE = FixtureProvider()
 RANKING_SNAPSHOT = ROOT / "backend" / "data" / "ranking_snapshot.json"
+_closing_cache = (0, {})
+
+
+def closing_quotes():
+    global _closing_cache
+    fetched, quotes = _closing_cache
+    if time.monotonic() - fetched < 300:
+        return quotes
+    try:
+        rows = PROVIDER._json("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL", 2)
+        latest = {}
+        for row in rows:
+            try:
+                day = str(row["Date"])
+                price = float(row["ClosingPrice"].replace(",", ""))
+                if len(day) == 7 and price > 0:
+                    latest[row["Code"]] = (price, date(int(day[:3]) + 1911, int(day[3:5]), int(day[5:])).isoformat())
+            except (KeyError, ValueError, TypeError):
+                continue
+        quotes = latest or quotes
+    except Exception:
+        pass
+    _closing_cache = (time.monotonic(), quotes)
+    return quotes
+
+
+def refresh_ranking_prices(payload):
+    quotes = closing_quotes()
+    for row in payload["rows"]:
+        quote = quotes.get(str(row["ticker"]))
+        if quote:
+            price, day = quote
+            fair = row["fair_value"]
+            row.update(current_price=price, price_date=day,
+                       upside_pct=round((fair / price - 1) * 100, 2),
+                       classification=classify(price / fair))
+    payload["rows"].sort(key=lambda row: row["upside_pct"], reverse=True)
+    for rank, row in enumerate(payload["rows"], 1):
+        row["rank"] = rank
+    return payload
 
 
 def load_stock(query):
@@ -72,14 +114,17 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/ranking":
             try:
                 if RANKING_SNAPSHOT.exists():
-                    return self.send_json(json.loads(RANKING_SNAPSHOT.read_text(encoding="utf-8")))
+                    return self.send_json(refresh_ranking_prices(json.loads(RANKING_SNAPSHOT.read_text(encoding="utf-8"))))
                 return self.send_json(RANKING.get())
             except Exception as exc:
                 return self.send_json({"detail": f"排行榜暫時無法載入：{exc}"}, 503)
         if path.startswith("/api/stocks/"):
             parts = path.strip("/").split("/")
             try:
-                _, snapshot, history, forecast = load_stock(parts[2])
+                ticker, snapshot, history, forecast = load_stock(parts[2])
+                quote = closing_quotes().get(ticker)
+                if quote and quote[1] >= snapshot["as_of"]:
+                    snapshot = {**snapshot, "current_price": quote[0], "as_of": quote[1], "price_source": "TWSE 官方收盤"}
                 if parts[3] == "snapshot": return self.send_json(snapshot)
                 if parts[3] == "history": return self.send_json(history)
                 if parts[3] == "valuation": return self.send_json(calculate(snapshot, history, forecast, {}))
