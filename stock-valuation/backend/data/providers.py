@@ -110,6 +110,8 @@ class LiveStockProvider:
         self._names: tuple[float, dict[str, dict]] | None = None
         self._peer_cache: dict[str, tuple[float, dict]] = {}
         self._peer_locks = {group: Lock() for group in PEER_GROUPS}
+        self._peer_executor = ThreadPoolExecutor(max_workers=1)
+        self._peer_jobs = {}
         self._official_cache: dict[tuple[str, str], dict[str, list[dict]]] = {}
         self._history_diagnostics: dict[str, dict] = {}
         self._lock = Lock()
@@ -430,7 +432,12 @@ class LiveStockProvider:
             return None
 
     def _peer_pb_series(self, ticker: str, start_date: str) -> dict:
-        rows = self._api("TaiwanStockPER", ticker, start_date)
+        cached = self._official_cache.get((ticker, start_date[:4]), {}).get("TaiwanStockPER")
+        rows = cached or [
+            {**row, "date": str(year)}
+            for year in range(int(start_date[:4]), date.today().year + 1)
+            if (row := self._twse_year_multiple(ticker, year))
+        ]
         yearly = {}
         latest = None
         for row in rows:
@@ -574,7 +581,6 @@ class LiveStockProvider:
                 "recommendation_qualification": recommendation_qualification,
             },
         }
-        bundle["forecast"]["sector_peer_regime"] = self.peer_regime(ticker)
         bundle["forecast"]["fvoci_distribution"] = FVOCI_DISTRIBUTION_ASSUMPTIONS.get(ticker)
         self._cache[ticker] = (time.time(), bundle)
         return bundle
@@ -586,7 +592,24 @@ class LiveStockProvider:
         return [dict(row) for row in self._load(ticker)["history"]]
 
     def get_forecasts(self, ticker: str) -> dict:
-        return dict(self._load(ticker)["forecast"])
+        result = dict(self._load(ticker)["forecast"])
+        group = PEER_GROUP_BY_TICKER.get(ticker)
+        cached = self._peer_cache.get(group)
+        self._start_peer_refresh(ticker)
+        result["sector_peer_regime"] = cached[1] if cached else None
+        return result
+
+    def _start_peer_refresh(self, ticker: str) -> None:
+        group = PEER_GROUP_BY_TICKER.get(ticker)
+        if not group:
+            return
+        with self._lock:
+            cached = self._peer_cache.get(group)
+            if cached and time.time() - cached[0] < 3600:
+                return
+            job = self._peer_jobs.get(group)
+            if job is None or job.done():
+                self._peer_jobs[group] = self._peer_executor.submit(self.peer_regime, ticker)
 
 
 class FixtureProvider:
