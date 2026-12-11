@@ -8,7 +8,8 @@ import time
 from datetime import date
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
+from urllib.request import Request, urlopen
 
 from backend.data.providers import FixtureProvider, LiveStockProvider
 from backend.ranking import RankingService
@@ -22,13 +23,16 @@ RANKING_SNAPSHOT = ROOT / "backend" / "data" / "ranking_snapshot.json"
 _closing_cache = (0, {})
 
 
-def closing_quotes():
+def closing_quotes(force=False):
     global _closing_cache
     fetched, quotes = _closing_cache
-    if time.monotonic() - fetched < 300:
+    if fetched and time.monotonic() - fetched < (10 if force else 300):
         return quotes
     try:
-        rows = PROVIDER._json("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL", 2)
+        request = Request("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL",
+                          headers={"User-Agent": "TaiwanStockValuation/3.1"})
+        with urlopen(request, timeout=3) as response:
+            rows = json.load(response)
         latest = {}
         for row in rows:
             try:
@@ -104,7 +108,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        path = urlparse(self.path).path
+        url = urlparse(self.path)
+        path = url.path
         if path == "/":
             self.path = "/index.html"
             return super().do_GET()
@@ -122,8 +127,9 @@ class Handler(SimpleHTTPRequestHandler):
             parts = path.strip("/").split("/")
             try:
                 ticker, snapshot, history, forecast = load_stock(parts[2])
-                quote = closing_quotes().get(ticker)
-                if quote and quote[1] >= snapshot["as_of"]:
+                force = parse_qs(url.query).get("refresh") == ["1"]
+                quote = closing_quotes(force=force).get(ticker)
+                if quote:
                     snapshot = {**snapshot, "current_price": quote[0], "as_of": quote[1], "price_source": "TWSE 官方收盤"}
                 if parts[3] == "snapshot": return self.send_json(snapshot)
                 if parts[3] == "history": return self.send_json(history)
