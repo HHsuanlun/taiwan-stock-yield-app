@@ -186,9 +186,12 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 ticker, snapshot, history, forecast = load_stock(parts[2])
                 force = parse_qs(url.query).get("refresh") == ["1"]
-                direct = stock_close(ticker, force=True) if force else None
-                quote = ((direct["close"], direct["date"]) if direct and not direct["stale"]
-                         else closing_quotes(force=force).get(ticker))
+                direct = stock_close(ticker, force=force)
+                quote = (direct["close"], direct["date"]) if direct else None
+                if not direct or direct["stale"]:
+                    bulk = closing_quotes(force=force).get(ticker)
+                    if bulk and (not quote or bulk[1] > quote[1]):
+                        quote = bulk
                 if quote:
                     snapshot = {**snapshot, "current_price": quote[0], "as_of": quote[1], "price_source": "TWSE 官方收盤"}
                 if parts[3] == "snapshot": return self.send_json(snapshot)
