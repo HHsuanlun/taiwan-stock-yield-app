@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
-from backend.data.providers import FixtureProvider, LiveStockProvider
+from backend.data.providers import COMMON_STOCKS, FixtureProvider, LiveStockProvider
 from backend.ranking import RankingService
 from backend.valuation.valuation_engine import calculate, classify
 from backend.valuation.annualized_eps import calculate_references
@@ -22,6 +22,7 @@ FRONTEND = ROOT / "frontend"
 PROVIDER = LiveStockProvider(cache_seconds=21600)
 FIXTURE = FixtureProvider()
 RANKING_SNAPSHOT = ROOT / "backend" / "data" / "ranking_snapshot.json"
+REFERENCE_SNAPSHOT = json.loads(RANKING_SNAPSHOT.with_name("valuation_reference_snapshot.json").read_text(encoding="utf-8"))
 _closing_cache = (0, {})
 _stock_closing_cache = {}
 
@@ -161,19 +162,37 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         path = url.path
-        if path == "/api/valuation-reference/2891":
+        if path.startswith("/api/valuation-reference/"):
+            ticker = path.rsplit("/", 1)[-1]
+            if ticker not in REFERENCE_SNAPSHOT:
+                return self.send_json({"detail": "尚未建立這檔股票的公告資料"}, 404)
+            eps, annual_eps, dividend, multiples = REFERENCE_SNAPSHOT[ticker]
+            monthly = ticker == "2891"
             result = calculate_references(
-                year=2026, announced_month=11, cumulative_eps=3.73,
-                dividend_year=2025, annual_eps=4.08, cash_dividend=2.50,
-                year_end_pe={2021: 9.76, 2022: 11.05, 2023: 11.96, 2024: 11.88, 2025: 13.64},
+                year=2026, announced_month=11 if monthly else 9, cumulative_eps=eps,
+                dividend_year=2025, annual_eps=annual_eps, cash_dividend=dividend,
+                year_end_pe=dict(zip(range(2021, 2026), multiples)),
             )
+            # Use only realized FVOCI from the exact same cumulative period.
+            realized = {
+                "2881": (8.76, "https://www.fubon.com/financialholdings/news/news_1261207_610047.htm"),
+                "2882": (8.07, "https://www.cathayholdings.com/holdings/-/media/75fa4b959889480e8513e30cbf2340ad.pdf?sc_lang=zh-tw#page=64"),
+                "2891": (3.73, "https://money.udn.com/money/story/5613/9932804"),
+            }.get(ticker)
+            if realized:
+                fvoci, source = realized
+                annualized_fvoci = fvoci * 12 / result["announced_month"]
+                projected = result["projected_cash_dividend"] + annualized_fvoci * result["actual_payout_rate"]
+                result["fvoci"] = {"cumulative_per_share": fvoci, "source": source, "projected_cash_dividend": projected,
+                                   "yield_reference_price": projected / result["yield_target"]}
             return self.send_json({
-                **result, "ticker": "2891", "company_name": "中信金",
-                "eps_publication_date": "2026-12-10", "eps_kind": "月度自結",
+                **result, "ticker": ticker, "company_name": COMMON_STOCKS[ticker],
+                "eps_publication_date": "2026-12-10" if monthly else None,
+                "eps_kind": "月度自結" if monthly else "第三季財報",
                 "inputs_as_of": "2026-12-11",
                 "sources": {
-                    "monthly_eps": "https://mops.twse.com.tw/mops/web/t05st01",
-                    "annual_eps": "https://www.ctbcholding.com/content/dam/twhoo/file/news/2026/20260312.pdf",
+                    "monthly_eps": "https://mops.twse.com.tw/mops/web/t05st01" if monthly else "https://openapi.twse.com.tw/v1/opendata/t187ap06_L_fh",
+                    "annual_eps": "https://mopsov.twse.com.tw/mops/web/ajax_t163sb04?encodeURIComponent=1&step=1&firstin=1&TYPEK=sii&year=114&season=04",
                     "cash_dividend": "https://openapi.twse.com.tw/v1/opendata/t187ap45_L",
                     "historical_pe": "https://www.twse.com.tw/zh/trading/historical/bwibbu.html",
                 },
