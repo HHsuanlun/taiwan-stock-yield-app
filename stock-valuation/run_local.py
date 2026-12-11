@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 import os
 import time
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 from backend.data.providers import FixtureProvider, LiveStockProvider
@@ -21,6 +21,42 @@ PROVIDER = LiveStockProvider(cache_seconds=21600)
 FIXTURE = FixtureProvider()
 RANKING_SNAPSHOT = ROOT / "backend" / "data" / "ranking_snapshot.json"
 _closing_cache = (0, {})
+_stock_closing_cache = {}
+
+
+def stock_close(ticker, force=False):
+    cached = _stock_closing_cache.get(ticker)
+    now = time.monotonic()
+    if cached and now - cached[0] < (10 if force else 300):
+        return cached[1]
+    today = datetime.now(timezone(timedelta(hours=8))).date()
+    month = today.replace(day=1)
+    for target in (month, month - timedelta(days=1)):
+        query = urlencode({"date": target.strftime("%Y%m01"), "stockNo": ticker, "response": "json"})
+        url = f"https://www.twse.com.tw/rwd/zh/afterTrading/STOCK_DAY?{query}"
+        try:
+            with urlopen(Request(url, headers={"User-Agent": "TaiwanStockValuation/3.1"}), timeout=3) as response:
+                body = json.load(response)
+            if body.get("stat") != "OK":
+                continue
+            quotes = []
+            for row in body.get("data", []):
+                try:
+                    year, month_number, day = map(int, row[0].split("/"))
+                    trade_date = date(year + 1911, month_number, day)
+                    close = float(row[6].replace(",", ""))
+                    if trade_date <= today and close > 0:
+                        quotes.append((trade_date, close))
+                except (IndexError, ValueError, TypeError):
+                    continue
+            if quotes:
+                trade_date, close = max(quotes)
+                result = {"ticker": ticker, "close": close, "date": trade_date.isoformat(), "stale": False}
+                _stock_closing_cache[ticker] = (time.monotonic(), result)
+                return result
+        except (OSError, ValueError):
+            continue
+    return {**cached[1], "stale": True} if cached else None
 
 
 def closing_quotes(force=False):
@@ -110,6 +146,14 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         path = url.path
+        if path.startswith("/api/quote/"):
+            ticker = path.removeprefix("/api/quote/")
+            if not ticker.isascii() or not ticker.isdigit() or not 4 <= len(ticker) <= 6:
+                return self.send_json({"detail": "股票代號格式錯誤"}, 400)
+            quote = stock_close(ticker, force=parse_qs(url.query).get("refresh") == ["1"])
+            if quote:
+                return self.send_json(quote)
+            return self.send_json({"detail": "官方上市收盤價暫時無法取得"}, 503)
         if path == "/":
             self.path = "/index.html"
             return super().do_GET()
@@ -128,7 +172,9 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 ticker, snapshot, history, forecast = load_stock(parts[2])
                 force = parse_qs(url.query).get("refresh") == ["1"]
-                quote = closing_quotes(force=force).get(ticker)
+                direct = stock_close(ticker, force=True) if force else None
+                quote = ((direct["close"], direct["date"]) if direct and not direct["stale"]
+                         else closing_quotes(force=force).get(ticker))
                 if quote:
                     snapshot = {**snapshot, "current_price": quote[0], "as_of": quote[1], "price_source": "TWSE 官方收盤"}
                 if parts[3] == "snapshot": return self.send_json(snapshot)
