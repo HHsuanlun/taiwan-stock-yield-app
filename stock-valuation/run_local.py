@@ -15,6 +15,7 @@ from urllib.request import Request, urlopen
 from backend.data.providers import FixtureProvider, LiveStockProvider
 from backend.ranking import RankingService
 from backend.valuation.valuation_engine import calculate, classify
+from backend.valuation.annualized_eps import calculate_references
 
 ROOT = Path(__file__).resolve().parent
 FRONTEND = ROOT / "frontend"
@@ -160,6 +161,23 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         path = url.path
+        if path == "/api/valuation-reference/2891":
+            result = calculate_references(
+                year=2026, announced_month=11, cumulative_eps=3.73,
+                dividend_year=2025, annual_eps=4.08, cash_dividend=2.50,
+                year_end_pe={2021: 9.76, 2022: 11.05, 2023: 11.96, 2024: 11.88, 2025: 13.64},
+            )
+            return self.send_json({
+                **result, "ticker": "2891", "company_name": "中信金",
+                "eps_publication_date": "2026-12-10", "eps_kind": "月度自結",
+                "inputs_as_of": "2026-12-11",
+                "sources": {
+                    "monthly_eps": "https://mops.twse.com.tw/mops/web/t05st01",
+                    "annual_eps": "https://www.ctbcholding.com/content/dam/twhoo/file/news/2026/20260312.pdf",
+                    "cash_dividend": "https://openapi.twse.com.tw/v1/opendata/t187ap45_L",
+                    "historical_pe": "https://www.twse.com.tw/zh/trading/historical/bwibbu.html",
+                },
+            })
         if path.startswith("/api/quote/"):
             ticker = path.removeprefix("/api/quote/")
             if not ticker.isascii() or not ticker.isdigit() or not 4 <= len(ticker) <= 6:
