@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -87,8 +88,21 @@ def closing_quotes(force=False):
 
 def refresh_ranking_prices(payload):
     quotes = closing_quotes()
-    for row in payload["rows"]:
-        quote = quotes.get(str(row["ticker"]))
+    rows = payload["rows"]
+    today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+    def latest_quote(row):
+        ticker = str(row["ticker"])
+        bulk = quotes.get(ticker)
+        if bulk and bulk[1] == today:
+            return bulk
+        direct = stock_close(ticker)
+        if direct and (not bulk or direct["date"] >= bulk[1]):
+            return direct["close"], direct["date"]
+        return bulk
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        latest = list(pool.map(latest_quote, rows))
+    for row, quote in zip(rows, latest):
         if quote:
             price, day = quote
             fair = row["fair_value"]
